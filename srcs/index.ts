@@ -4,7 +4,7 @@ import type {
   ExtensionContext,
   ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import type { OverlayHandle, Terminal, TUI } from "@earendil-works/pi-tui";
+import { isKeyRelease, type OverlayHandle, type Terminal, type TUI } from "@earendil-works/pi-tui";
 import {
   buildSessionContext,
   ExtensionRunner,
@@ -16,8 +16,11 @@ import { getExtensionDir, loadPromptPack } from "./prompt-pack.ts";
 import {
   SideChatOverlay,
   type ForkContext,
+  type SideChatCloseAction,
+  type SideChatSnapshot,
 } from "./side-chat-overlay.ts";
-import { LAYOUT } from "./overlay-layout.ts";
+import { isFramingMessage } from "./side-chat-messages.ts";
+import { getOverlayOptions, type OverlaySizeMode } from "./overlay-layout.ts";
 import { SIDE_CHAT_SHORTCUT } from "./shortcuts.ts";
 import {
   disableMouseReporting,
@@ -55,7 +58,11 @@ function getExtensionAgentTools(): AgentTool[] {
   return wrapRegisteredTools(capturedRunner.getAllRegisteredTools(), capturedRunner);
 }
 
-const OVERLAY_BLOCKED_ERROR = "PI_SIDE_CHAT_OVERLAY_BLOCKED";
+function hasOwnTurns(snapshot: SideChatSnapshot): boolean {
+  return snapshot.messages
+    .slice(snapshot.injectedCount)
+    .some((m) => !isFramingMessage(m));
+}
 
 /**
  * Log an open failure that escapes openSideChat's own state cleanup
@@ -72,7 +79,9 @@ export default function sideChatExtension(pi: ExtensionAPI) {
   const tracker = new FileActivityTracker();
   let activeOverlay: SideChatOverlay | null = null;
   let overlayHandle: OverlayHandle | null = null;
-  let lastMessages: AgentMessage[] | null = null;
+  let threads: SideChatSnapshot[] = [];
+  let activeThreadIndex = -1;
+  let sizeMode: OverlaySizeMode = "half";
   let mouseTerminal: Terminal | null = null;
   let removeMouseListener: (() => void) | null = null;
   /** Fullscreen (ADR 0012): pi owns the xterm reporting stream, so the
@@ -96,7 +105,26 @@ export default function sideChatExtension(pi: ExtensionAPI) {
     writeMouseReporting(true);
     removeMouseListener = tui.addInputListener((data) => {
       const event = parseSgrMouseEvent(data);
-      if (!event) return undefined;
+      if (!event) {
+        const overlay = activeOverlay;
+        // Terminal input listeners run before focus dispatch. A visible
+        // overlay can lose TUI focus to another extension's dialog (e.g.
+        // pi-ask, whose prompt is nested inside the overlay's own long-lived
+        // ui.custom so ui_prompt_start never fires): route keys straight to
+        // the overlay so it stays the topmost key owner without stealing
+        // TUI focus from the dialog underneath.
+        if (
+          overlay &&
+          overlayHandle &&
+          !overlayHandle.isHidden() &&
+          !overlayHandle.isFocused() &&
+          !isKeyRelease(data)
+        ) {
+          overlay.handleInput(data);
+          return { consume: true };
+        }
+        return undefined;
+      }
       const overlay = activeOverlay;
       if (overlay && !overlayHandle?.isHidden()) {
         // An in-flight drag keeps consuming events even when the pointer
@@ -182,6 +210,11 @@ export default function sideChatExtension(pi: ExtensionAPI) {
     }
   };
 
+  pi.on("session_start", () => {
+    threads = [];
+    activeThreadIndex = -1;
+  });
+
   pi.on("tool_execution_start", (event, ctx) => {
     if (["write", "edit", "bash"].includes(event.toolName)) {
       const paths = extractWritePaths(event.toolName, event.args);
@@ -189,16 +222,18 @@ export default function sideChatExtension(pi: ExtensionAPI) {
     }
   });
 
-  const toggleSideChat = async (ctx: ExtensionContext) => {
+  const toggleSideChat = async (ctx: ExtensionContext, args = "") => {
+    const initialPrompt = args.trim();
     if (activeOverlay) {
       const handle = overlayHandle;
       if (!handle) return;
       if (handle.isHidden()) {
         restoreOverlay(handle);
-        return;
-      }
-      if (!handle.isFocused()) {
+      } else if (!handle.isFocused()) {
         handle.focus();
+      }
+      if (initialPrompt) {
+        activeOverlay.submitOrPrefillPrompt(initialPrompt);
       }
       return;
     }
@@ -208,10 +243,31 @@ export default function sideChatExtension(pi: ExtensionAPI) {
     // later slash command — including a second /btw meant to re-open the
     // hidden overlay — queues in pendingUserInputs and never runs. The
     // overlay's own close/refork/clear handling happens inside openSideChat.
-    void openSideChat(ctx).catch(logOpenFailure);
+    void openSideChat(ctx, { initialPrompt }).catch(logOpenFailure);
   };
 
-  const openSideChat = async (ctx: ExtensionContext, clear = false) => {
+  interface OpenSideChatOptions {
+    clear?: boolean;
+    initialPrompt?: string;
+    thread?: SideChatSnapshot;
+  }
+
+  const saveThread = (snapshot: SideChatSnapshot, force = false) => {
+    if (activeThreadIndex >= 0 && activeThreadIndex < threads.length) {
+      threads[activeThreadIndex] = snapshot;
+      return;
+    }
+    if (force || hasOwnTurns(snapshot)) {
+      threads.push(snapshot);
+      activeThreadIndex = threads.length - 1;
+    }
+  };
+
+  const openSideChat = async (
+    ctx: ExtensionContext,
+    options: OpenSideChatOptions = {},
+  ): Promise<void> => {
+    const { clear = false, initialPrompt, thread } = options;
     // Terminal-only feature (custom overlay + mouse routing): RPC/JSON/print
     // modes have no TUI, where ctx.ui.custom is a silent no-op (extensions.md:
     // "Guard terminal-only behavior with ctx.mode === 'tui'"). Notify instead
@@ -242,29 +298,36 @@ export default function sideChatExtension(pi: ExtensionAPI) {
       extensionDir,
       notify: (message) => ctx.ui.notify(message, "warning"),
     });
+    const activeSnapshot =
+      thread ??
+      (clear
+        ? undefined
+        : activeThreadIndex >= 0
+          ? threads[activeThreadIndex]
+          : undefined);
+
     const forkContext: ForkContext = {
-      messages: clear ? [] : (lastMessages ?? sessionContext.messages),
-      model: ctx.model,
+      messages: clear
+        ? []
+        : (activeSnapshot?.messages ?? sessionContext.messages),
+      model: activeSnapshot?.model ?? ctx.model,
       systemPrompt: ctx.getSystemPrompt(),
-      thinkingLevel: pi.getThinkingLevel(),
+      thinkingLevel: activeSnapshot?.thinkingLevel ?? pi.getThinkingLevel(),
       cwd: ctx.cwd,
       extensionTools: getExtensionAgentTools(),
       sessionId: ctx.sessionManager.getSessionId(),
+      injectedCount: clear ? 0 : activeSnapshot?.injectedCount,
+      toolMode: activeSnapshot?.toolMode,
     };
 
-    try {
-      const action = await ctx.ui.custom<"close" | "refork" | "clear">(
-        (tui, theme, _keybindings, done) => {
-          if (tui.hasOverlay()) {
-            setTimeout(() => {
-              ctx.ui.notify(
-                "Close or background the current overlay first",
-                "warning",
-              );
-            }, 0);
-            throw new Error(OVERLAY_BLOCKED_ERROR);
-          }
+    const threadCount =
+      activeThreadIndex >= 0 ? threads.length : threads.length + 1;
+    const threadIndex =
+      activeThreadIndex >= 0 ? activeThreadIndex : threads.length;
 
+    try {
+      const action = await ctx.ui.custom<SideChatCloseAction>(
+        (tui, theme, _keybindings, done) => {
           activeOverlay = new SideChatOverlay({
             tui,
             theme,
@@ -277,6 +340,13 @@ export default function sideChatExtension(pi: ExtensionAPI) {
             readOnlyExtensionAllowlist: config.readOnlyExtensionAllowlist,
             features: config.features,
             retryPolicy,
+            initialPrompt,
+            threadIndex,
+            threadCount,
+            getSizeMode: () => sizeMode,
+            onToggleSize: () => {
+              sizeMode = sizeMode === "half" ? "full" : "half";
+            },
             onOverlapWarning: (path) => showOverlapWarning(ctx.ui, path),
             onBackground: () => {
               // Defer past the current input dispatch: hiding synchronously
@@ -301,8 +371,22 @@ export default function sideChatExtension(pi: ExtensionAPI) {
             },
             onExport: (path) =>
               ctx.ui.notify(`btw chat exported → ${path}`, "info"),
-            onClose: (action, messages) => {
-              lastMessages = action === "close" ? messages : null;
+            onClose: (action, messages, snapshot) => {
+              const snap: SideChatSnapshot = snapshot ?? {
+                messages,
+                injectedCount: forkContext.injectedCount ?? 0,
+                model: forkContext.model,
+                thinkingLevel: forkContext.thinkingLevel,
+                toolMode: forkContext.toolMode ?? "read-only",
+              };
+              if (action === "close") {
+                saveThread(snap);
+              } else if (action === "refork" || action === "clear") {
+                saveThread(snap);
+                activeThreadIndex = -1;
+              } else if (action === "prevThread" || action === "nextThread") {
+                saveThread(snap, true);
+              }
               activeOverlay = null;
               overlayHandle = null;
               uninstallMouseHandler();
@@ -314,7 +398,7 @@ export default function sideChatExtension(pi: ExtensionAPI) {
         },
         {
           overlay: true,
-          overlayOptions: { ...LAYOUT },
+          overlayOptions: () => getOverlayOptions(sizeMode),
           onHandle: (handle) => {
             overlayHandle = handle;
             handle.focus();
@@ -322,11 +406,15 @@ export default function sideChatExtension(pi: ExtensionAPI) {
         },
       );
       if (action === "refork") return openSideChat(ctx);
-      if (action === "clear") return openSideChat(ctx, true);
-    } catch (error) {
-      if (error instanceof Error && error.message === OVERLAY_BLOCKED_ERROR) {
-        return;
+      if (action === "clear") return openSideChat(ctx, { clear: true });
+      if (action === "prevThread" || action === "nextThread") {
+        if (threads.length === 0) return;
+        const delta = action === "nextThread" ? 1 : -1;
+        activeThreadIndex =
+          (activeThreadIndex + delta + threads.length) % threads.length;
+        return openSideChat(ctx, { thread: threads[activeThreadIndex] });
       }
+    } catch (error) {
       activeOverlay = null;
       overlayHandle = null;
       uninstallMouseHandler();
@@ -339,14 +427,9 @@ export default function sideChatExtension(pi: ExtensionAPI) {
     handler: backgroundSideChat,
   });
 
-  pi.registerCommand("side", {
-    description: "Open side chat (fork conversation)",
-    handler: (_, ctx) => toggleSideChat(ctx),
-  });
-
   pi.registerCommand("btw", {
-    description: "Open side chat (fork conversation) — alias for /side",
-    handler: (_, ctx) => toggleSideChat(ctx),
+    description: "Open side chat (fork conversation)",
+    handler: (args, ctx) => toggleSideChat(ctx, args),
   });
 }
 

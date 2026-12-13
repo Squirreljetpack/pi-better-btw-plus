@@ -75,7 +75,7 @@ describe("side-chat-messages.ts", () => {
     messages.setMessages(DEFAULT_MESSAGES);
     const rendered = messages.render(80);
     expect(
-      stripTerminalSequences(rendered[0]).startsWith("[You]: hello world"),
+      stripTerminalSequences(rendered[0]).startsWith("❯ hello world"),
     ).toBe(true);
   });
 
@@ -83,7 +83,7 @@ describe("side-chat-messages.ts", () => {
     const messages = new SideChatMessages(theme, 10);
     messages.setMessages(DEFAULT_MESSAGES);
     messages.render(80);
-    messages.setSelection({ line: 0, col: 7 }, { line: 0, col: 12 });
+    messages.setSelection({ line: 0, col: 2 }, { line: 0, col: 7 });
     const renderedSel = messages.render(80);
     expect(renderedSel[0]).toContain("\x1b[7m");
     expect(renderedSel[0]).toContain("\x1b[27m");
@@ -98,9 +98,9 @@ describe("side-chat-messages.ts", () => {
     const messages = new SideChatMessages(theme, 10);
     messages.setMessages(DEFAULT_MESSAGES);
     messages.render(80);
-    messages.setSelection({ line: 0, col: 5 }, { line: 2, col: 8 });
+    messages.setSelection({ line: 0, col: 0 }, { line: 2, col: 9 });
     expect(messages.getSelectedText()).toBe(
-      ": hello world this is a long message\n\n[Assista",
+      "❯ hello world this is a long message\n\nassistant",
     );
   });
 
@@ -110,8 +110,8 @@ describe("side-chat-messages.ts", () => {
       { role: "user", content: "你好世界hello", timestamp: 1 },
     ]);
     messages.render(80);
-    // "[You]: " prefix = 7 cells, 你好 starts at cell 7
-    messages.setSelection({ line: 0, col: 7 }, { line: 0, col: 13 });
+    // "❯ " prefix = 2 cells, 你好 starts at cell 2
+    messages.setSelection({ line: 0, col: 2 }, { line: 0, col: 8 });
     expect(messages.getSelectedText()).toBe("你好世");
   });
 
@@ -130,7 +130,7 @@ describe("side-chat-messages.ts", () => {
     messages.render(80);
     messages.setSelection({ line: 2, col: 0 }, { line: 2, col: 80 });
     const before = messages.getSelectedText();
-    expect(before.startsWith("[Assistant]: assistant reply")).toBe(true);
+    expect(before.startsWith("assistant reply")).toBe(true);
     messages.setToolStatus("✓ Copied 10 chars");
     const rendered = messages.render(80);
     expect(messages.getSelectedText()).toBe(before);
@@ -138,7 +138,7 @@ describe("side-chat-messages.ts", () => {
     expect(shifted).toBeGreaterThanOrEqual(0);
     expect(
       stripTerminalSequences(rendered[shifted]).startsWith(
-        "[Assistant]: assistant reply",
+        "assistant reply",
       ),
     ).toBe(true);
     messages.clearToolStatusIf("✓ Copied 10 chars");
@@ -156,11 +156,11 @@ describe("side-chat-overlay.ts", () => {
       innerWidth: number;
       msgHeight: number;
     };
-    expect(g.msgTopRow).toBe(4);
-    expect(g.contentCol).toBe(11);
-    expect(g.innerWidth).toBe(98);
+    expect(g.msgTopRow).toBe(2);
+    expect(g.contentCol).toBe(1);
+    expect(g.innerWidth).toBe(118);
     expect(g.msgHeight).toBeGreaterThanOrEqual(7);
-    expect(g.msgHeight).toBeLessThanOrEqual(10);
+    expect(g.msgHeight).toBeLessThanOrEqual(15);
   });
 
   test("ctrl+c without a selection clears the input (pi app.clear parity)", async () => {
@@ -176,9 +176,9 @@ describe("side-chat-overlay.ts", () => {
 
   test("copying clears the selection so the next ctrl+c clears the input", async () => {
     const overlay = makeOverlay();
-    overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     await tick();
     overlay.handleInput("\x03");
     await tick();
@@ -189,9 +189,9 @@ describe("side-chat-overlay.ts", () => {
   test("ctrl+c / ctrl+shift+c copy the active selection while one is active", async () => {
     const overlay = makeOverlay();
     const selectHello = () => {
-      overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-      overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-      overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+      overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+      overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+      overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     };
     selectHello();
     await tick();
@@ -221,9 +221,9 @@ describe("side-chat-overlay.ts", () => {
 
   test("copy feedback shows in the status line (hotkey copy)", async () => {
     const overlay = makeOverlay();
-    overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     overlay.handleInput("\x03");
     await tick();
     const M: any = (overlay as any).messages;
@@ -248,12 +248,12 @@ describe("side-chat-overlay.ts", () => {
   });
   test("right-click copy also consumes the selection", async () => {
     const overlay = makeOverlay();
-    overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     await tick();
-    overlay.handleMouseEvent({ button: 2, col: 20, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 2, col: 20, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 2, col: 5, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 2, col: 5, row: 3, isRelease: true });
     await tick();
     expect(copiedTexts()[0]).toBe("hello");
     expect((overlay as any).messages.hasSelection()).toBe(false);
@@ -287,9 +287,9 @@ describe("side-chat-overlay.ts", () => {
     overlay.handleInput("\r");
     await tick();
 
-    overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     overlay.handleInput("\x03");
     await tick();
 

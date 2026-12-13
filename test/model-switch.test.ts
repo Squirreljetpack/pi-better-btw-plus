@@ -371,7 +371,7 @@ describe("side-chat-overlay model picker", () => {
     });
     const lines = overlay.render(WIDTH);
     expect(
-      lines.some((l: string) => l.includes("[Model: current-model")),
+      lines.some((l: string) => l.includes("current-model")),
     ).toBe(true);
   });
 

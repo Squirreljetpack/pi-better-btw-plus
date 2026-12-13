@@ -23,7 +23,7 @@ mock.module("@earendil-works/pi-coding-agent", () => ({
 }));
 const { SideChatOverlay } = await import("../srcs/side-chat-overlay.ts");
 
-const CTRL_O = "\x0f"; // legacy Ctrl+O: SI (0x0F)
+const ALT_H = "\x1bh"; // legacy Alt+H: ESC + h
 const CTRL_L = "\x0c"; // legacy Ctrl+L: form feed (0x0C)
 const ESC = "\x1b";
 
@@ -53,16 +53,15 @@ function makeRegistry(models: any[]): any {
 }
 
 describe("compact hint bar (pi-aligned grammar)", () => {
-  test("renders the two-row essentials with full-word modifiers", () => {
+  test("renders the compact hint row with full-word modifiers", () => {
     const overlay = makeOverlay(SideChatOverlay);
     const frame = frameText(overlay);
     expect(frame).toContain("Enter send");
-    expect(frame).toContain("Esc close");
+    expect(frame).toContain("Esc bg");
+    expect(frame).toContain("Ctrl+W close");
     expect(frame).toContain("Alt+T mode");
-    expect(frame).toContain("Ctrl+V paste");
-    expect(frame).toContain("Ctrl+C copy");
-    expect(frame).toContain("Alt+W bg");
-    expect(frame).toContain("Ctrl+O help");
+    expect(frame).toContain("Alt+Z size");
+    expect(frame).toContain("Alt+H help");
   });
 
   test("no longer advertises copy variants, scroll keys, or right-click prose", () => {
@@ -76,10 +75,10 @@ describe("compact hint bar (pi-aligned grammar)", () => {
   });
 });
 
-describe("keymap screen (Ctrl+O modal)", () => {
-  test("Ctrl+O opens the grouped keymap screen", () => {
+describe("keymap screen (Alt+H modal)", () => {
+  test("Alt+H opens the grouped keymap screen", () => {
     const overlay = makeOverlay(SideChatOverlay);
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     const frame = frameText(overlay);
     expect(frame).toContain("Keymap");
     expect(frame).toContain("Navigation");
@@ -89,8 +88,12 @@ describe("keymap screen (Ctrl+O modal)", () => {
     expect(frame).toContain("Scrolling");
     expect(frame).toContain("Mouse");
     expect(frame).toContain("Alt+W background");
+    expect(frame).toContain("Ctrl+W stop / close");
+    expect(frame).toContain("Alt+Z half/full screen");
     expect(frame).toContain("Alt+R refork");
     expect(frame).toContain("Alt+N new");
+    expect(frame).toContain("Alt+[ prev");
+    expect(frame).toContain("Alt+] next");
     expect(frame).toContain("Alt+E export");
     expect(frame).toContain("Ctrl+C/Ctrl+Shift+C copy");
     expect(frame).toContain("Ctrl+X last");
@@ -105,13 +108,13 @@ describe("keymap screen (Ctrl+O modal)", () => {
 
   test("Esc closes the keymap screen and restores the compact bar", () => {
     const overlay = makeOverlay(SideChatOverlay);
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     expect(frameText(overlay)).toContain("Navigation");
     overlay.handleInput(ESC);
     const frame = frameText(overlay);
     expect(frame).not.toContain("Navigation");
     expect(frame).toContain("Enter send");
-    expect(frame).toContain("Ctrl+O help");
+    expect(frame).toContain("Alt+H help");
   });
 
   test("keymap and picker modals keep the frame height stable", () => {
@@ -119,7 +122,7 @@ describe("keymap screen (Ctrl+O modal)", () => {
       modelRegistry: makeRegistry([makeModel("model-a")]),
     });
     const normal = overlay.render(OVERLAY_TEST_WIDTH).length;
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     const keymap = overlay.render(OVERLAY_TEST_WIDTH).length;
     overlay.handleInput(ESC);
     overlay.handleInput(CTRL_L);
@@ -137,7 +140,7 @@ describe("keymap screen (Ctrl+O modal)", () => {
         editorSelection: true,
       },
     });
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     const frame = frameText(overlay);
     expect(frame).not.toContain("Ctrl+L");
     expect(frame).toContain("Alt+T toggle edit/read-only");
@@ -153,19 +156,19 @@ describe("keymap screen (Ctrl+O modal)", () => {
         editorSelection: true,
       },
     });
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     const frame = frameText(overlay);
     expect(frame).not.toContain("right-click");
     expect(frame).toContain("Ctrl+X last");
   });
 
-  test("Ctrl+O opens the keymap over the picker; Esc returns to the picker", () => {
+  test("Alt+H opens the keymap over the picker; Esc returns to the picker", () => {
     const overlay = makeOverlay(SideChatOverlay, [], {
       modelRegistry: makeRegistry([makeModel("model-a")]),
     });
     overlay.handleInput(CTRL_L);
     expect(frameText(overlay)).toContain("Select model");
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     const keymap = frameText(overlay);
     expect(keymap).toContain("Navigation");
     expect(keymap).not.toContain("Select model");
@@ -177,20 +180,20 @@ describe("keymap screen (Ctrl+O modal)", () => {
 
   test("mutual exclusion: Ctrl+L is a no-op while the keymap screen is open", () => {
     const overlay = makeOverlay(SideChatOverlay);
-    overlay.handleInput(CTRL_O);
+    overlay.handleInput(ALT_H);
     overlay.handleInput(CTRL_L);
     const frame = frameText(overlay);
     expect(frame).toContain("Navigation");
     expect(frame).not.toContain("Select model");
   });
 
-  test("model picker modal advertises its own hint row plus Ctrl+O help", () => {
+  test("model picker modal advertises its own hint row plus Alt+H help", () => {
     const overlay = makeOverlay(SideChatOverlay, [], {
       modelRegistry: makeRegistry([makeModel("model-a")]),
     });
     overlay.handleInput(CTRL_L);
     const frame = frameText(overlay);
     expect(frame).toContain("↑/↓ select · Enter confirm · Esc cancel");
-    expect(frame).toContain("Ctrl+O help");
+    expect(frame).toContain("Alt+H help");
   });
 });

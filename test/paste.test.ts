@@ -25,7 +25,7 @@ function editorRow(overlay: SideChatOverlayType): number {
     editorTopRow: number;
     editorHeight: number;
   };
-  return g.editorTopRow + 1 + 1; // editorTopRow is 0-based; +1 content, +1 to 1-based
+  return g.editorTopRow + 1; // editorTopRow is 0-based content line 0; +1 to 1-based
 }
 
 function rightClick(overlay: SideChatOverlayType, row: number, col = 20): void {
@@ -176,7 +176,7 @@ describe("side-chat-overlay.ts right-click paste (#7)", () => {
     const g = (overlay as any).geometry as { msgTopRow: number };
     const M: any = (overlay as any).messages;
     const chatRow = g.msgTopRow + 1;
-    M.setSelection({ line: 0, col: 7 }, { line: 0, col: 12 });
+    M.setSelection({ line: 0, col: 2 }, { line: 0, col: 7 });
     overlay.handleMouseEvent({ button: 2, col: 20, row: chatRow, isRelease: false });
     overlay.handleMouseEvent({ button: 2, col: 20, row: chatRow, isRelease: true });
     await tick();
@@ -186,7 +186,7 @@ describe("side-chat-overlay.ts right-click paste (#7)", () => {
     await tick();
     expect((overlay as any).editor.getText()).toBe("pasted");
     expect(copiedTexts().length).toBe(0);
-    M.setSelection({ line: 0, col: 7 }, { line: 0, col: 12 });
+    M.setSelection({ line: 0, col: 2 }, { line: 0, col: 7 });
     overlay.handleMouseEvent({ button: 2, col: 20, row: chatRow, isRelease: false });
     overlay.handleMouseEvent({ button: 2, col: 20, row: chatRow, isRelease: true });
     await tick();

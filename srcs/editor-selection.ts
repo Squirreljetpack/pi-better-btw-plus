@@ -152,6 +152,28 @@ export function contentBandPlainLines(rendered: string[]): string[] {
   return rendered.slice(1, -1).map((l) => stripTerminalSequences(l).trimEnd());
 }
 
+/**
+ * Strip `Editor.render()`'s outer top/bottom `───` border rows so the overlay
+ * frame's own `├───┤` separators bound the editor without double borders.
+ * When autocomplete is open, the bottom border precedes the autocomplete rows
+ * rather than being the final line.
+ */
+export function stripEditorBorders(
+  rendered: string[],
+  showingAutocomplete = false,
+): string[] {
+  if (rendered.length < 2) return rendered;
+  if (!showingAutocomplete) return rendered.slice(1, -1);
+  const body = rendered.slice(1);
+  const borderIdx = body.findIndex((l) =>
+    /^[\s─↓↑]*───/.test(stripTerminalSequences(l)),
+  );
+  if (borderIdx >= 0) {
+    return [...body.slice(0, borderIdx), ...body.slice(borderIdx + 1)];
+  }
+  return body.slice(0, -1);
+}
+
 export function highlightRanges(
   plainLines: string[],
   sel: EditorSelection,

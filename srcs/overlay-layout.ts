@@ -13,36 +13,43 @@
  */
 import type { OverlayAnchor, OverlayOptions, SizeValue } from "@earendil-works/pi-tui";
 
-export const LAYOUT: OverlayOptions = {
-  width: "85%",
-  maxHeight: "88%",
-  anchor: "top-center",
-  margin: { top: 1, left: 2, right: 2 },
-  nonCapturing: true,
-};
+export type OverlaySizeMode = "half" | "full";
 
-/** Frame rows above the message area: top border, header, separator. */
-export const FRAME_HEADER_LINES = 3;
+export function getOverlayOptions(_mode: OverlaySizeMode = "half"): OverlayOptions {
+  return {
+    width: "100%",
+    maxHeight: "100%",
+    anchor: "top-center",
+    margin: 0,
+  };
+}
+
+export const LAYOUT: OverlayOptions = getOverlayOptions("half");
+
+/** Frame rows above the message area: header + separator. */
+export const FRAME_HEADER_LINES = 2;
 /**
- * Frame cells between the outer box edge and the message content, per side
- * (border cell + padding cell). Content starts at outer col + 2 and the
- * message area is outer width − 4 wide.
+ * Frame cells between the outer edge and the message content, per side
+ * (1 space margin). Content starts at outer col + 1 and the message area is
+ * outer width − 2 wide.
  */
-export const FRAME_SIDE_PADDING = 2;
+export const FRAME_SIDE_PADDING = 1;
 
 /** Screen geometry of the overlay widgets (0-based terminal coordinates). */
 export interface ChatGeometry {
   /** Screen row of the first message line. */
   msgTopRow: number;
-  /** Screen column of the first message cell (inside the left border). */
+  /** Screen column of the first message cell (inside left padding). */
   contentCol: number;
+  /** Screen column of the first editor cell (after `› ` prompt prefix). */
+  editorCol: number;
   /** Message area width in cells. */
   innerWidth: number;
   /** Number of visible message lines. */
   msgHeight: number;
-  /** Screen row of the input editor widget's top border. */
+  /** Screen row of the input editor's first content line. */
   editorTopRow: number;
-  /** Height of the input editor widget in rows (border + content + border). */
+  /** Height of the input editor widget in rows. */
   editorHeight: number;
 }
 
@@ -239,53 +246,58 @@ export function computeChatGeometry(
   termRows: number,
   msgHeight: number,
   editorHeight: number,
+  mode: OverlaySizeMode = "half",
 ): ChatGeometry {
-  // Frame's own height: header (FRAME_HEADER_LINES) + messages + editor +
-  // footer chrome (separator + hints + bottom border). pi resolves row/col with
-  // the rendered overlay height (tui.js L984); for the fixed top-center
-  // LAYOUT the exact estimate cannot change the result (row pins to marginTop,
-  // col centers on width), so this only stands in for that second call.
-  const frameHeight = msgHeight + editorHeight + FRAME_HEADER_LINES * 2;
-  const { width, row, col } = resolveLayout(termCols, termRows, frameHeight);
+  // Frame's own height: header (2) + messages + prompt sep (1) + editor +
+  // hint row (1) + bottom divider (1) = msgHeight + editorHeight + 5.
+  const frameHeight = msgHeight + editorHeight + FRAME_HEADER_LINES + 3;
+  const { width, row, col } = resolveLayout(
+    termCols,
+    termRows,
+    frameHeight,
+    getOverlayOptions(mode),
+  );
   return {
     msgTopRow: row + FRAME_HEADER_LINES,
     contentCol: col + FRAME_SIDE_PADDING,
+    editorCol: col + FRAME_SIDE_PADDING + 2,
     innerWidth: width - FRAME_SIDE_PADDING * 2,
     msgHeight,
     // Separator after the messages sits at msgTopRow + msgHeight; the input
-    // editor widget band starts on the next row.
+    // editor content band starts on the next row (outer Editor borders stripped).
     editorTopRow: row + FRAME_HEADER_LINES + msgHeight + 1,
     editorHeight,
   };
 }
 
 /**
- * Chat area height (message lines): 2.5x the original (~0.35 * rows - 10),
- * adapted to small terminals so the overlay never overflows the screen and
- * always leaves a few rows of the main editor visible.
+ * Chat area height (message lines): fills the target overlay height (50% for
+ * half-screen, 100% for full-screen) minus the frame chrome rows.
  */
-export function computeSideChatHeight(rows: number): number {
-  const original = Math.max(3, Math.floor(rows * 0.35) - 10);
-  const desired = Math.round(original * 2.5);
-  // 7 fixed rows (borders, header, editor, hints) around the message area.
-  const overlayCap = Math.max(9, Math.min(Math.floor(rows * 0.88), rows - 4));
-  return Math.max(3, Math.min(desired, overlayCap - 7));
+export function computeSideChatHeight(
+  rows: number,
+  mode: OverlaySizeMode = "half",
+  chromeRows = 6,
+): number {
+  const targetHeight =
+    mode === "full" ? rows : Math.max(12, Math.floor(rows * 0.5));
+  return Math.max(3, targetHeight - chromeRows);
 }
 
 /**
  * Screen band the overlay occupies, used to route mouse events to the chat.
  * The maxHeight comes from the same percent+clamp branch as resolveLayout
- * (resolveOverlayMaxHeight) — the overlay no longer keeps its own copy; pi
- * itself clamps the rendered overlay to maxHeight at composition time
- * (tui.js L864), so the band is lastRenderHeight capped by maxHeight.
+ * (resolveOverlayMaxHeight).
  */
 export function computeOverlayViewport(
   termRows: number,
   lastRenderHeight: number,
+  mode: OverlaySizeMode = "half",
 ): OverlayViewport {
-  const maxHeight = resolveOverlayMaxHeight(LAYOUT, termRows);
+  const options = getOverlayOptions(mode);
+  const maxHeight = resolveOverlayMaxHeight(options, termRows);
   return {
-    topRow: layoutMargins(LAYOUT).top,
+    topRow: layoutMargins(options).top,
     height: maxHeight === undefined ? lastRenderHeight : Math.min(lastRenderHeight, maxHeight),
   };
 }

@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { Key, matchesKey, stripTerminalSequences, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import { Key, Markdown, matchesKey, stripTerminalSequences, visibleWidth, wrapTextWithAnsi, type Component, type MarkdownTheme } from "@earendil-works/pi-tui";
+import { highlightCode, type Theme } from "@earendil-works/pi-coding-agent";
 
 /**
  * A cell position in the visible chat area: index of the rendered line
@@ -44,6 +44,36 @@ export function isFramingMessage(
   message: AgentMessage,
 ): message is AgentMessage & { content: string } {
   return (message as AgentMessage & { [FRAMING_MARKER]?: boolean })[FRAMING_MARKER] === true;
+}
+
+function buildMarkdownTheme(theme: Theme): MarkdownTheme {
+  const fg = (color: Parameters<Theme["fg"]>[0], text: string) =>
+    typeof theme.fg === "function" ? theme.fg(color, text) : text;
+  const bold = (text: string) =>
+    typeof theme.bold === "function" ? theme.bold(text) : text;
+  const italic = (text: string) =>
+    typeof theme.italic === "function" ? theme.italic(text) : text;
+  const underline = (text: string) =>
+    typeof theme.underline === "function" ? theme.underline(text) : text;
+  const strikethrough = (text: string) =>
+    typeof theme.strikethrough === "function" ? theme.strikethrough(text) : text;
+  return {
+    heading: (t) => fg("mdHeading", t),
+    link: (t) => fg("mdLink", t),
+    linkUrl: (t) => fg("mdLinkUrl", t),
+    code: (t) => fg("mdCode", t),
+    codeBlock: (t) => fg("mdCodeBlock", t),
+    codeBlockBorder: (t) => fg("mdCodeBlockBorder", t),
+    quote: (t) => fg("mdQuote", t),
+    quoteBorder: (t) => fg("mdQuoteBorder", t),
+    hr: (t) => fg("mdHr", t),
+    listBullet: (t) => fg("mdListBullet", t),
+    bold,
+    italic,
+    underline,
+    strikethrough,
+    highlightCode,
+  };
 }
 
 export class SideChatMessages implements Component {
@@ -91,8 +121,13 @@ export class SideChatMessages implements Component {
   private messageRefs: (AgentMessage | null)[] = [];
   private cachedWidth = 0;
   private cachedInject = -1;
+  private markdownTheme: MarkdownTheme;
+  private streamingMarkdown: Markdown;
 
-  constructor(private theme: Theme, private maxVisibleLines: number) {}
+  constructor(private theme: Theme, private maxVisibleLines: number) {
+    this.markdownTheme = buildMarkdownTheme(theme);
+    this.streamingMarkdown = new Markdown("", 0, 0, this.markdownTheme);
+  }
 
   /**
    * Mark the first `count` messages as injected context: they render as a
@@ -300,7 +335,7 @@ export class SideChatMessages implements Component {
     if (this.errorContent) {
       lines.push(...wrapTextWithAnsi(this.theme.fg("error", "[Error]: ") + this.errorContent, width));
     } else if (this.streamingContent) {
-      lines.push(...wrapTextWithAnsi(this.theme.fg("text", "[Assistant]: ") + this.streamingContent + "▌", width));
+      lines.push(...this.renderAssistantMarkdown(this.streamingContent + "▌", width, this.streamingMarkdown));
     }
 
     if (this.toolStatus) {
@@ -385,7 +420,7 @@ export class SideChatMessages implements Component {
 
     if (msg.role === "user") {
       const content = typeof msg.content === "string" ? msg.content : msg.content.map((b) => b.type === "text" ? b.text : "[image]").join("");
-      return wrapTextWithAnsi(theme.fg("accent", "[You]: ") + content, width);
+      return wrapTextWithAnsi(theme.fg("accent", "❯ ") + content, width);
     }
 
     if (msg.role === "assistant") {
@@ -395,7 +430,7 @@ export class SideChatMessages implements Component {
         return wrapTextWithAnsi(theme.fg("error", "[Error]: ") + String(msg.errorMessage), width);
       }
       const text = msg.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
-      if (text) return wrapTextWithAnsi(theme.fg("text", "[Assistant]: ") + text, width);
+      if (text) return this.renderAssistantMarkdown(text, width);
       if ("errorMessage" in msg && msg.errorMessage) {
         return wrapTextWithAnsi(theme.fg("error", "[Error]: ") + String(msg.errorMessage), width);
       }
@@ -422,6 +457,18 @@ export class SideChatMessages implements Component {
     }
 
     return [];
+  }
+
+  private renderAssistantMarkdown(
+    text: string,
+    width: number,
+    instance?: Markdown,
+  ): string[] {
+    const md = instance ?? new Markdown(text, 0, 0, this.markdownTheme);
+    if (instance) md.setText(text);
+    const mdLines = md.render(width);
+    if (mdLines.length === 0) return [];
+    return mdLines.map((l) => l.trimEnd());
   }
 
   handleInput(data: string): boolean {

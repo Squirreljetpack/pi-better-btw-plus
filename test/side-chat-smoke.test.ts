@@ -132,11 +132,11 @@ describe("side-chat-overlay smoke (#11, T2)", () => {
     await tick();
 
     const frame = frameText(overlay);
-    expect(frame).toContain("[You]: hello");
-    expect(frame).toContain("[Assistant]: hello there");
+    expect(frame).toContain("❯ hello");
+    expect(frame).toContain("hello there");
   });
 
-  test("Esc during the backoff wait cancels it and the final error renders", async () => {
+  test("Ctrl+W during the backoff wait cancels it and the final error renders", async () => {
     const { overlay, fake } = makeSmokeHarness(
       [
         { kind: "fail", errorMessage: "rate limit reached" },
@@ -151,7 +151,7 @@ describe("side-chat-overlay smoke (#11, T2)", () => {
 
     expect(frameText(overlay)).toContain("Retrying (1/3)");
 
-    overlay.handleInput("\x1b");
+    overlay.handleInput("\x17");
     await tick();
 
     const frame = frameText(overlay);
@@ -160,7 +160,7 @@ describe("side-chat-overlay smoke (#11, T2)", () => {
     expect(fake.calls.map((c) => c.kind)).toEqual(["prompt"]);
   });
 
-  test("the compact bar swaps to Esc stop while a turn is running", async () => {
+  test("the compact bar swaps to Ctrl+W stop while a turn is running", async () => {
     const { overlay, fake } = makeSmokeHarness([{ kind: "succeed" }]);
     fake.holdNext();
 
@@ -168,7 +168,7 @@ describe("side-chat-overlay smoke (#11, T2)", () => {
     overlay.handleInput("\r");
     await tick();
 
-    expect(frameText(overlay)).toContain("Esc stop");
+    expect(frameText(overlay)).toContain("Ctrl+W stop");
 
     fake.releaseHeld();
     await tick();

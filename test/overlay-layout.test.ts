@@ -7,17 +7,23 @@ import {
   computeChatGeometry,
   computeOverlayViewport,
   computeSideChatHeight,
+  getOverlayOptions,
   resolveLayout,
 } from "../srcs/overlay-layout.ts";
 
 describe("LAYOUT (single source for overlay options)", () => {
-  test("pins the side chat's overlay options", () => {
+  test("pins the side chat's default overlay options", () => {
     expect(LAYOUT).toEqual({
-      width: "85%",
-      maxHeight: "88%",
+      width: "100%",
+      maxHeight: "100%",
       anchor: "top-center",
-      margin: { top: 1, left: 2, right: 2 },
-      nonCapturing: true,
+      margin: 0,
+    });
+    expect(getOverlayOptions("full")).toEqual({
+      width: "100%",
+      maxHeight: "100%",
+      anchor: "top-center",
+      margin: 0,
     });
   });
 });
@@ -32,22 +38,18 @@ describe("resolveLayout mirror contract", () => {
     expected: { width: number; row: number; col: number; maxHeight: number | undefined };
   }[] = [
     {
-      name: "LAYOUT at 120x40: percent width/maxHeight, top-center anchor, margins",
+      name: "LAYOUT at 120x40: full width, 100% maxHeight, top-center, zero margin",
       termWidth: 120,
       termHeight: 40,
-      frameHeight: 30,
-      // width = floor(120*0.85)=102, maxHeight = floor(40*0.88)=35 (avail 39),
-      // row = marginTop = 1, col = 2 + floor((116-102)/2) = 9
-      expected: { width: 102, row: 1, col: 9, maxHeight: 35 },
+      frameHeight: 20,
+      expected: { width: 120, row: 0, col: 0, maxHeight: 40 },
     },
     {
       name: "LAYOUT at 80x24: smaller terminal",
       termWidth: 80,
       termHeight: 24,
-      frameHeight: 20,
-      // width = floor(80*0.85)=68, maxHeight = floor(24*0.88)=21 (avail 23),
-      // col = 2 + floor((76-68)/2) = 6
-      expected: { width: 68, row: 1, col: 6, maxHeight: 21 },
+      frameHeight: 12,
+      expected: { width: 80, row: 0, col: 0, maxHeight: 24 },
     },
     {
       name: "center anchor + decimal percent + number margin",
@@ -175,11 +177,11 @@ describe("resolveLayout mirror contract", () => {
   }
 
   test("3-arg form resolves the default LAYOUT (used by the geometry functions)", () => {
-    expect(resolveLayout(120, 40, 30)).toEqual({
-      width: 102,
-      row: 1,
-      col: 9,
-      maxHeight: 35,
+    expect(resolveLayout(120, 40, 20)).toEqual({
+      width: 120,
+      row: 0,
+      col: 0,
+      maxHeight: 40,
     });
   });
 });
@@ -197,40 +199,41 @@ describe("computeChatGeometry invariants", () => {
       termRows: 40,
       msgHeight: 6,
       editorHeight: 2,
-      exact: { msgTopRow: 4, contentCol: 11, innerWidth: 98, editorTopRow: 11 },
+      exact: { msgTopRow: 2, contentCol: 1, innerWidth: 118, editorTopRow: 9 },
     },
     {
       termCols: 120,
       termRows: 40,
       msgHeight: 10,
       editorHeight: 3,
-      exact: { msgTopRow: 4, contentCol: 11, innerWidth: 98, editorTopRow: 15 },
+      exact: { msgTopRow: 2, contentCol: 1, innerWidth: 118, editorTopRow: 13 },
     },
     {
       termCols: 80,
       termRows: 24,
       msgHeight: 4,
       editorHeight: 2,
-      exact: { msgTopRow: 4, contentCol: 8, innerWidth: 64, editorTopRow: 9 },
+      exact: { msgTopRow: 2, contentCol: 1, innerWidth: 78, editorTopRow: 7 },
     },
     {
       termCols: 60,
       termRows: 16,
       msgHeight: 3,
       editorHeight: 2,
-      exact: { msgTopRow: 4, contentCol: 6, innerWidth: 47, editorTopRow: 8 },
+      exact: { msgTopRow: 2, contentCol: 1, innerWidth: 58, editorTopRow: 6 },
     },
   ];
 
   for (const c of cases) {
     test(`${c.termCols}x${c.termRows} msg=${c.msgHeight} editor=${c.editorHeight}`, () => {
       const g = computeChatGeometry(c.termCols, c.termRows, c.msgHeight, c.editorHeight);
-      const frameHeight = c.msgHeight + c.editorHeight + FRAME_HEADER_LINES * 2;
+      const frameHeight = c.msgHeight + c.editorHeight + FRAME_HEADER_LINES + 3;
       const layout = resolveLayout(c.termCols, c.termRows, frameHeight);
 
       expect(g.msgTopRow).toBe(layout.row + FRAME_HEADER_LINES);
       expect(g.contentCol).toBe(layout.col + FRAME_SIDE_PADDING);
-      expect(g.innerWidth).toBe(layout.width - 4);
+      expect(g.editorCol).toBe(layout.col + FRAME_SIDE_PADDING + 2);
+      expect(g.innerWidth).toBe(layout.width - 2);
       expect(g.editorTopRow).toBe(g.msgTopRow + g.msgHeight + 1);
       expect(g.editorHeight).toBe(c.editorHeight);
 
@@ -242,54 +245,49 @@ describe("computeChatGeometry invariants", () => {
   }
 });
 
-describe("computeSideChatHeight heuristic", () => {
-  const cases: [number, number][] = [
-    [5, 3],
-    [10, 3],
-    [12, 3],
-    [20, 8],
-    [24, 8],
-    [40, 10],
-    [60, 28],
+describe("computeSideChatHeight (half vs full)", () => {
+  const halfCases: [number, number][] = [
+    [5, 6],
+    [10, 6],
+    [24, 6],
+    [40, 14],
+    [60, 24],
   ];
 
-  for (const [rows, expected] of cases) {
-    test(`rows=${rows} → ${expected}`, () => {
-      expect(computeSideChatHeight(rows)).toBe(expected);
+  for (const [rows, expected] of halfCases) {
+    test(`half: rows=${rows} → ${expected}`, () => {
+      expect(computeSideChatHeight(rows, "half")).toBe(expected);
     });
   }
 
-  test("never below 3; capped by overlayCap − fixed rows where the cap can bind", () => {
-    for (let rows = 3; rows <= 200; rows++) {
-      const h = computeSideChatHeight(rows);
-      expect(h).toBeGreaterThanOrEqual(3);
-      const overlayCap = Math.max(9, Math.min(Math.floor(rows * 0.88), rows - 4));
-      if (overlayCap - 7 >= 3) expect(h).toBeLessThanOrEqual(overlayCap - 7);
-    }
+  test("full: fills rows minus chrome", () => {
+    expect(computeSideChatHeight(40, "full")).toBe(34);
+    expect(computeSideChatHeight(24, "full")).toBe(18);
+    expect(computeSideChatHeight(5, "full")).toBe(3);
   });
 });
 
 describe("computeOverlayViewport clamp", () => {
-  const cases: [number, number, { topRow: number; height: number }][] = [
-    [40, 30, { topRow: 1, height: 30 }],
-    [40, 50, { topRow: 1, height: 35 }],
-    [12, 9, { topRow: 1, height: 9 }],
-    [12, 20, { topRow: 1, height: 10 }],
-    [4, 4, { topRow: 1, height: 3 }],
-    [4, 1, { topRow: 1, height: 1 }],
+  const cases: [number, number, "half" | "full", { topRow: number; height: number }][] = [
+    [40, 20, "half", { topRow: 0, height: 20 }],
+    [40, 30, "half", { topRow: 0, height: 30 }],
+    [40, 30, "full", { topRow: 0, height: 30 }],
+    [40, 50, "full", { topRow: 0, height: 40 }],
+    [12, 5, "half", { topRow: 0, height: 5 }],
+    [12, 20, "half", { topRow: 0, height: 12 }],
+    [4, 4, "half", { topRow: 0, height: 4 }],
+    [4, 1, "half", { topRow: 0, height: 1 }],
   ];
 
-  for (const [termRows, lastRenderHeight, expected] of cases) {
-    test(`rows=${termRows} rendered=${lastRenderHeight} → ${expected.height}`, () => {
-      expect(computeOverlayViewport(termRows, lastRenderHeight)).toEqual(expected);
+  for (const [termRows, lastRenderHeight, mode, expected] of cases) {
+    test(`rows=${termRows} rendered=${lastRenderHeight} mode=${mode} → ${expected.height}`, () => {
+      expect(computeOverlayViewport(termRows, lastRenderHeight, mode)).toEqual(expected);
     });
   }
 
-  test("topRow is always pinned to the layout margin top", () => {
+  test("topRow is always pinned to 0 (edge-to-edge)", () => {
     for (let rows = 2; rows <= 200; rows++) {
-      expect(computeOverlayViewport(rows, 1).topRow).toBe(
-        (LAYOUT.margin as { top?: number }).top ?? 0,
-      );
+      expect(computeOverlayViewport(rows, 1).topRow).toBe(0);
     }
   });
 });

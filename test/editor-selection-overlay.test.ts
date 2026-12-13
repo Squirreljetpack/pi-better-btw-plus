@@ -20,11 +20,9 @@ const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 function editorOrigin(overlay: Overlay): { row: number; col: number } {
   const g = (overlay as any).geometry as {
     editorTopRow: number;
-    contentCol: number;
+    editorCol: number;
   };
-  // Content band line 0 is one row below the editor's top border; SGR is
-  // 1-based so both row and col get +1 over the 0-based geometry fields.
-  return { row: g.editorTopRow + 2, col: g.contentCol + 1 };
+  return { row: g.editorTopRow + 1, col: g.editorCol + 1 };
 }
 
 function seedEditor(overlay: Overlay, text: string): void {
@@ -175,7 +173,7 @@ describe("editor-selection overlay wiring (spec #24 T3)", () => {
     dragEditor(overlay, 0, 5);
     expect(hasEditorSelection(overlay)).toBe(true);
 
-    (overlay as any).messages.setSelection({ line: 0, col: 7 }, { line: 0, col: 12 });
+    (overlay as any).messages.setSelection({ line: 0, col: 2 }, { line: 0, col: 7 });
 
     overlay.handleInput("\x03");
     await tick();
@@ -219,9 +217,9 @@ describe("editor-selection overlay wiring (spec #24 T3)", () => {
   test("starting a drag on the editor clears the chat selection", () => {
     const overlay = makeOverlay();
     seedEditor(overlay, "draft text");
-    overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     expect((overlay as any).messages.hasSelection()).toBe(true);
 
     dragEditor(overlay, 0, 5);
@@ -235,9 +233,9 @@ describe("editor-selection overlay wiring (spec #24 T3)", () => {
     dragEditor(overlay, 0, 5);
     expect(hasEditorSelection(overlay)).toBe(true);
 
-    overlay.handleMouseEvent({ button: 0, col: 19, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 32, col: 24, row: 5, isRelease: false });
-    overlay.handleMouseEvent({ button: 0, col: 24, row: 5, isRelease: true });
+    overlay.handleMouseEvent({ button: 0, col: 4, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 32, col: 9, row: 3, isRelease: false });
+    overlay.handleMouseEvent({ button: 0, col: 9, row: 3, isRelease: true });
     expect(hasEditorSelection(overlay)).toBe(false);
     expect((overlay as any).messages.hasSelection()).toBe(true);
   });

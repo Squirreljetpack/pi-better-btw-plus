@@ -38,6 +38,14 @@ export interface Keybinding {
 export const KEYBINDINGS = {
   /** Open (closed) / background (visible) / restore (hidden). */
   background: { keys: [SIDE_CHAT_SHORTCUT], label: "bg", description: "background" },
+  /** Stop streaming or close the side chat. */
+  stop: { keys: ["ctrl+w"], label: "stop", description: "stop / close" },
+  /** Toggle half-screen / full-screen height. */
+  toggleSize: { keys: ["alt+z"], label: "size", description: "half/full screen" },
+  /** Cycle to previous in-session btw thread. */
+  prevThread: { keys: ["alt+["], label: "prev" },
+  /** Cycle to next in-session btw thread. */
+  nextThread: { keys: ["alt+]"], label: "next" },
   /** Re-fork from the latest main context. */
   refork: { keys: ["alt+r"], label: "refork" },
   /** Start an empty conversation. */
@@ -60,8 +68,8 @@ export const KEYBINDINGS = {
   copyInput: { keys: ["alt+shift+c"], raw: ["\x1bC", "\x1b[27;3;99~"], label: "draft" },
   /** Paste clipboard text (pi `app.clipboard.pasteImage` parity). */
   paste: { keys: ["ctrl+v", "alt+v"], label: "paste" },
-  /** Open the keymap screen (full keymap modal; pi `app.tools.expand` key). */
-  keymapScreen: { keys: ["ctrl+o"], label: "help" },
+  /** Open the keymap screen (full keymap modal). */
+  keymapScreen: { keys: ["alt+h"], label: "help" },
 } as const satisfies Record<string, Keybinding>;
 
 function formatKeyPart(part: string): string {

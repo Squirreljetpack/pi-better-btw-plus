@@ -7,7 +7,6 @@ import type { Model } from "@earendil-works/pi-ai";
 import {
   buildSessionContext,
   convertToLlm,
-  copyToClipboard,
   createCodingTools,
   createReadOnlyTools,
   getSelectListTheme,
@@ -43,6 +42,7 @@ import {
   readClipboardTextFromSystem,
   type ClipboardReadOutcome,
 } from "./clipboard-read.ts";
+import { copyToClipboardOsc52First } from "./clipboard-copy.ts";
 import { exportChatHistoryToFile } from "./side-chat-export.ts";
 import { type SgrMouseEvent } from "./side-chat-mouse.ts";
 import { translateTuiMouseEvent } from "./tui-mouse-adapter.ts";
@@ -50,6 +50,7 @@ import {
   contentBandPlainLines,
   EditorSelectionState,
   lineSelection,
+  stripEditorBorders,
   wordSelection,
   type EditorPos,
 } from "./editor-selection.ts";
@@ -83,11 +84,13 @@ import type { SideChatFeatures } from "./config.ts";
 import type { RetryPolicy } from "./retry.ts";
 import { StatusChannel, type SteadySourceOptions } from "./status-channel.ts";
 import {
+  FRAME_HEADER_LINES,
   FRAME_SIDE_PADDING,
   computeChatGeometry,
   computeOverlayViewport,
   computeSideChatHeight,
   type ChatGeometry,
+  type OverlaySizeMode,
 } from "./overlay-layout.ts";
 export interface ForkContext {
   messages: AgentMessage[];
@@ -100,6 +103,25 @@ export interface ForkContext {
    *  affinity match the lane this fork branches from (OpenCode Go rejects
    *  requests without it: 400 MissingSessionID). */
   sessionId?: string;
+  /** Preserved injected-context count when reopening an existing thread. */
+  injectedCount?: number;
+  /** Preserved tool mode when reopening an existing thread. */
+  toolMode?: "full" | "read-only";
+}
+
+export type SideChatCloseAction =
+  | "close"
+  | "refork"
+  | "clear"
+  | "prevThread"
+  | "nextThread";
+
+export interface SideChatSnapshot {
+  messages: AgentMessage[];
+  injectedCount: number;
+  model: Model<any>;
+  thinkingLevel: ThinkingLevel;
+  toolMode: "full" | "read-only";
 }
 
 type SessionView = { getEntries(): SessionEntry[]; getLeafId(): string | null };
@@ -128,11 +150,17 @@ interface SideChatOverlayOptions {
    * the overlay renders.
    */
   runnerFactory?: (options: ForkTurnRunnerOptions) => ForkTurnRunner;
+  initialPrompt?: string;
+  threadIndex?: number;
+  threadCount?: number;
+  getSizeMode?: () => OverlaySizeMode;
+  onToggleSize?: () => void;
   onOverlapWarning: (path: string) => Promise<boolean>;
   onBackground: () => void;
   onClose: (
-    action: "close" | "refork" | "clear",
+    action: SideChatCloseAction,
     messages: AgentMessage[],
+    snapshot?: SideChatSnapshot,
   ) => void;
   onExport: (path: string) => void;
 }
@@ -185,9 +213,6 @@ export class SideChatOverlay implements Component, Focusable {
   private modelPickerChoices: ModelChoice[] = [];
   private keymapOpen = false;
 
-  private computeChatHeight(): number {
-    return computeSideChatHeight(this.options.tui.terminal.rows);
-  }
 
   /**
    * Screen region occupied by the overlay (0-based rows), used to route mouse
@@ -199,6 +224,7 @@ export class SideChatOverlay implements Component, Focusable {
     return computeOverlayViewport(
       this.options.tui.terminal.rows,
       this.lastRenderHeight,
+      this.options.getSizeMode?.() ?? "half",
     );
   }
 
@@ -397,7 +423,7 @@ export class SideChatOverlay implements Component, Focusable {
    */
   private async copyTextWithFeedback(text: string, hint?: string): Promise<boolean> {
     try {
-      await copyToClipboard(text);
+      await copyToClipboardOsc52First(text);
     } catch (error) {
       this.messages.setErrorContent(
         `Copy failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -482,16 +508,16 @@ export class SideChatOverlay implements Component, Focusable {
 
   /**
    * Map 0-based screen coords to an editor visual cell, or null off the
-   * editor content band (the `Editor.render()` lines between the top and
-   * bottom borders). The top border row is `editorTopRow`, so content-band
-   * line 0 is the next screen row down.
+   * editor content band (`Editor`'s outer borders are stripped before framing,
+   * so `editorTopRow` is content-band line 0).
    */
   private screenToEditor(row: number, col: number): EditorPos | null {
     const g = this.geometry;
     if (!g) return null;
-    const line = row - (g.editorTopRow + 1);
-    const c = col - g.contentCol;
-    if (line < 0 || line >= g.editorHeight - 2 || c < 0 || c >= g.innerWidth)
+    const line = row - g.editorTopRow;
+    const c = col - g.editorCol;
+    const editorWidth = Math.max(1, g.innerWidth - 2);
+    if (line < 0 || line >= g.editorHeight || c < 0 || c >= editorWidth)
       return null;
     return { line, col: c };
   }
@@ -499,9 +525,10 @@ export class SideChatOverlay implements Component, Focusable {
   private clampScreenToEditor(row: number, col: number): EditorPos {
     const g = this.geometry;
     if (!g) return { line: 0, col: 0 };
-    const maxLine = Math.max(0, g.editorHeight - 3);
-    const line = Math.max(0, Math.min(row - (g.editorTopRow + 1), maxLine));
-    const c = Math.max(0, Math.min(col - g.contentCol, Math.max(0, g.innerWidth - 1)));
+    const maxLine = Math.max(0, g.editorHeight - 1);
+    const line = Math.max(0, Math.min(row - g.editorTopRow, maxLine));
+    const editorWidth = Math.max(1, g.innerWidth - 2);
+    const c = Math.max(0, Math.min(col - g.editorCol, editorWidth - 1));
     return { line, col: c };
   }
 
@@ -524,10 +551,13 @@ export class SideChatOverlay implements Component, Focusable {
     } = options;
     // Fork surgery (#12): make the trailing tool exchange gateway-legal on a
     // clone of the fork snapshot (synthesize missing results, drop orphans).
-    const forkedMessages = forkSurgery(structuredClone(forkContext.messages));
+    const forkedMessages = forkContext.injectedCount !== undefined
+      ? [...forkContext.messages]
+      : forkSurgery(structuredClone(forkContext.messages));
 
+    this.toolMode = forkContext.toolMode ?? "read-only";
     this.forkLeafId = sessionManager.getLeafId();
-    this.forkedMessageCount = forkedMessages.length;
+    this.forkedMessageCount = forkContext.injectedCount ?? forkedMessages.length;
     this.peekMainTool = this.createPeekMainTool(sessionManager);
     // Strip philosophy (#7): read-only lane = builtins + allowlisted extension
     // tools + peek_main. Everything else is absent from the list → attempts
@@ -536,12 +566,7 @@ export class SideChatOverlay implements Component, Focusable {
       this.buildReadOnlyTools().map((t) => t.name),
     );
 
-    // Framing block (#9): between the cite and the user's first btw message.
-    // User-role fallback placement (#11) — the request path keeps only
-    // user/assistant/toolResult roles (convertToLlm + openai-completions
-    // buildRequest), so trailing-system placement is not reachable through
-    // the standard pipeline (ADR-0001 prototype implementation note). The
-    // message is marked so the render path never shows it as a chat bubble.
+    const hasFraming = forkedMessages.some(isFramingMessage);
     const framingMessage = markFramingMessage({
       role: "user",
       content: substituteTemplate(promptPack.framing, {
@@ -556,7 +581,7 @@ export class SideChatOverlay implements Component, Focusable {
     // injected at open time: render it as one collapsed cite line, not as
     // full history. New messages appended after the fork render normally.
     // The framing block message is marked and skipped by the render path.
-    this.messages.setInjectedMessageCount(forkedMessages.length);
+    this.messages.setInjectedMessageCount(this.forkedMessageCount);
 
     this.status = new StatusChannel({
       render: (text) => {
@@ -629,8 +654,13 @@ export class SideChatOverlay implements Component, Focusable {
           systemPrompt: forkContext.systemPrompt,
           model: forkContext.model,
           thinkingLevel: forkContext.thinkingLevel,
-          tools: this.buildReadOnlyTools(),
-          messages: [...forkedMessages, framingMessage],
+          tools:
+            this.toolMode === "read-only"
+              ? this.buildReadOnlyTools()
+              : this.buildFullTools(),
+          messages: hasFraming
+            ? [...forkedMessages]
+            : [...forkedMessages, framingMessage],
         },
         convertToLlm,
       },
@@ -652,6 +682,37 @@ export class SideChatOverlay implements Component, Focusable {
       (options.runnerFactory ?? ((opts) => new ForkTurnRunner(opts)))(
         runnerOptions,
       );
+    if (options.initialPrompt?.trim()) {
+      queueMicrotask(() => {
+        if (!this.disposed) this.submitOrPrefillPrompt(options.initialPrompt!);
+      });
+    }
+  }
+
+  submitOrPrefillPrompt(text: string): void {
+    const trimmed = text.trim();
+    if (!trimmed || this.disposed) return;
+    if (this.runner.isRunning) {
+      this.editor.setText(trimmed);
+      this.options.tui.requestRender();
+      return;
+    }
+    this.handleSubmit(trimmed);
+    this.options.tui.requestRender();
+  }
+
+  private buildFullTools(): AgentTool[] {
+    const { forkContext, tracker, onOverlapWarning } = this.options;
+    return [
+      ...wrapToolsWithOverlapDetection(
+        createCodingTools(forkContext.cwd),
+        tracker,
+        forkContext.cwd,
+        onOverlapWarning,
+      ),
+      ...forkContext.extensionTools,
+      this.peekMainTool,
+    ];
   }
 
   private createPeekMainTool(sessionManager: SessionView): AgentTool {
@@ -872,7 +933,7 @@ export class SideChatOverlay implements Component, Focusable {
           text: (frame) => {
             const remaining = Math.max(0, phase.delayMs - frame * 250);
             const seconds = Math.ceil(remaining / 1000);
-            return `Retrying (${phase.attempt}/${phase.maxAttempts}) in ${seconds}s… (Esc to cancel)`;
+            return `Retrying (${phase.attempt}/${phase.maxAttempts}) in ${seconds}s… (Ctrl+W to cancel)`;
           },
           expiresMs: phase.delayMs,
           onExpired: () =>
@@ -907,52 +968,65 @@ export class SideChatOverlay implements Component, Focusable {
       return [" ".repeat(Math.max(0, width))];
     }
 
-    const { theme, tracker } = this.options;
+    const { theme } = this.options;
+    const sizeMode = this.options.getSizeMode?.() ?? "half";
     const innerWidth = width - FRAME_SIDE_PADDING * 2;
     const borderColor: ThemeColor = "border";
 
-    const title = "Side Chat";
-    const mainLabel = tracker.writeCount
-      ? `${tracker.writeCount} file${tracker.writeCount > 1 ? "s" : ""}`
-      : "idle";
-    const modeLabel = this.toolMode === "full" ? "Edit" : "Read-only";
+    const modeLabel = this.toolMode === "full" ? "Edit" : "RO";
     const modeColor: ThemeColor = this.toolMode === "full" ? "warning" : "dim";
     const scrollMark = this.messages.isAtBottom()
       ? ""
       : theme.fg("warning", ` [↑${this.messages.getScrollOffset()}]`);
-    // Header status shows the fork's current model (D10), mirroring the main
-    // footer format: thinking level shown only when the model supports it.
     const model = this.runner.agent.state.model;
     const modelStatus = model
       ? model.reasoning
         ? this.runner.agent.state.thinkingLevel === "off"
-          ? `[Model: ${model.id} • thinking off]`
-          : `[Model: ${model.id} • ${this.runner.agent.state.thinkingLevel}]`
-        : `[Model: ${model.id}]`
-      : "[Model: ?]";
+          ? `${model.id} • off`
+          : `${model.id} • ${this.runner.agent.state.thinkingLevel}`
+        : model.id
+      : "?";
     const status =
-      theme.fg("dim", `[Main: ${mainLabel}] `) +
       theme.fg("dim", modelStatus + " ") +
       theme.fg(modeColor, `[${modeLabel}]`) +
       scrollMark;
+    const threadCount = this.options.threadCount ?? 1;
+    const threadTag =
+      threadCount > 1
+        ? theme.fg("dim", ` ${(this.options.threadIndex ?? 0) + 1}/${threadCount}`)
+        : "";
     const stream = this.runner.isRunning ? theme.fg("warning", " ●") : "";
-    const left = theme.fg("accent", title) + stream;
+    const left = theme.fg("accent", "btw") + threadTag + stream;
 
-    const escLabel = this.runner.isRunning ? "stop" : "close";
-    // Fixed two-row key-hint bar: the rows never collapse onto one line on
-    // wide terminals, so the layout (and the message-area height) is stable
-    // everywhere. Rows longer than the frame are truncated with "…" by
-    // renderSideChatFrame; one message row is traded for the second hint row.
-    // Modals swap both the message area and the hint rows, keeping the count
-    // at two so the frame geometry never changes (mouse hit-testing).
+    const stopLabel = this.runner.isRunning ? "stop" : "close";
     const hintLines = this.keymapOpen
       ? buildSideChatKeymapHints(theme)
       : this.modelPicker
         ? buildSideChatModelPickerHints(theme)
-        : buildSideChatHintLines({ escLabel, theme });
-    const maxLines = Math.max(
-      3,
-      this.computeChatHeight() - (hintLines.length - 1),
+        : buildSideChatHintLines({ stopLabel, theme });
+
+    const rawEditorLines = this.editor.render(Math.max(1, innerWidth - 2));
+    // Editor selection (spec #24): hit-testing / copy resolve against the
+    // content band (top/bottom borders dropped, ANSI stripped), and the
+    // highlight is injected by post-processing the rendered lines before
+    // stripping the outer Editor borders for framing.
+    this.editorPlainLines = contentBandPlainLines(rawEditorLines);
+    const decoratedEditorLines = this.editorSelection.decorate(rawEditorLines);
+    const strippedEditorLines = stripEditorBorders(
+      decoratedEditorLines,
+      this.editor.isShowingAutocomplete(),
+    );
+
+    const chromeRows =
+      FRAME_HEADER_LINES +
+      1 +
+      strippedEditorLines.length +
+      hintLines.length +
+      1;
+    const maxLines = computeSideChatHeight(
+      this.options.tui.terminal.rows,
+      sizeMode,
+      chromeRows,
     );
     this.messages.setMaxVisibleLines(maxLines);
     const msgLines = this.keymapOpen
@@ -962,14 +1036,6 @@ export class SideChatOverlay implements Component, Focusable {
         : this.messages.render(innerWidth);
     for (let i = msgLines.length; i < maxLines; i++) msgLines.push("");
 
-    const editorLines = this.editor.render(innerWidth);
-    // Editor selection (spec #24): hit-testing / copy resolve against the
-    // content band (top/bottom borders dropped, ANSI stripped), and the
-    // highlight is injected by post-processing the rendered lines. The plain
-    // lines are cached here so mouse actions between renders see the same
-    // band the frame was drawn from.
-    this.editorPlainLines = contentBandPlainLines(editorLines);
-    const decoratedEditorLines = this.editorSelection.decorate(editorLines);
     const lines = renderSideChatFrame({
       width,
       theme,
@@ -977,7 +1043,7 @@ export class SideChatOverlay implements Component, Focusable {
       headerLeft: left,
       headerRight: status,
       msgLines,
-      editorLines: decoratedEditorLines,
+      editorLines: strippedEditorLines,
       hints: hintLines,
     });
     this.lastRenderHeight = lines.length;
@@ -985,7 +1051,8 @@ export class SideChatOverlay implements Component, Focusable {
       this.options.tui.terminal.columns,
       this.options.tui.terminal.rows,
       msgLines.length,
-      decoratedEditorLines.length,
+      strippedEditorLines.length,
+      sizeMode,
     );
     return lines;
   }
@@ -998,10 +1065,14 @@ export class SideChatOverlay implements Component, Focusable {
       this.options.onBackground();
       return;
     }
-    // Ctrl+O opens the keymap screen from every state — including on top of
+    // Alt+H toggles the keymap screen from every state — including on top of
     // the picker — so the check runs before the picker gate below.
     if (matchesAnyKey(data, KEYBINDINGS.keymapScreen.keys)) {
-      this.openKeymapScreen();
+      if (this.keymapOpen) {
+        this.closeKeymapScreen();
+      } else {
+        this.openKeymapScreen();
+      }
       return;
     }
     // Open keymap screen: route everything to the screen (Esc closes; the
@@ -1019,15 +1090,30 @@ export class SideChatOverlay implements Component, Focusable {
       return;
     }
     if (matchesKey(data, Key.escape)) {
+      this.options.onBackground();
+      return;
+    }
+    if (matchesAnyKey(data, KEYBINDINGS.stop.keys)) {
       if (this.runner.isRunning) {
-        // Esc during the retry backoff cancels the wait (D9) so the last
-        // error surfaces immediately; during an active stream it aborts the
-        // run as before. runner.cancel() aborts both; abort() on a waiting
-        // (non-running) agent is a no-op.
         this.runner.cancel();
       } else {
         this.dispose();
       }
+      return;
+    }
+    if (matchesAnyKey(data, KEYBINDINGS.toggleSize.keys)) {
+      this.options.onToggleSize?.();
+      this.options.tui.requestRender();
+      return;
+    }
+    if (matchesAnyKey(data, KEYBINDINGS.prevThread.keys)) {
+      if (this.runner.isRunning || (this.options.threadCount ?? 1) <= 1) return;
+      this.dispose("prevThread");
+      return;
+    }
+    if (matchesAnyKey(data, KEYBINDINGS.nextThread.keys)) {
+      if (this.runner.isRunning || (this.options.threadCount ?? 1) <= 1) return;
+      this.dispose("nextThread");
       return;
     }
     if (matchesAnyKey(data, KEYBINDINGS.refork.keys)) {
@@ -1298,7 +1384,7 @@ export class SideChatOverlay implements Component, Focusable {
     this.options.tui.requestRender();
   }
 
-  dispose(action: "close" | "refork" | "clear" = "close") {
+  dispose(action: SideChatCloseAction = "close") {
     if (this.disposed) return;
     this.disposed = true;
     // A pending retry wait or in-flight stream must not outlive the overlay:
@@ -1309,7 +1395,13 @@ export class SideChatOverlay implements Component, Focusable {
     this.runner.cancel();
     this.editorSelection.clear();
     const messages = [...this.runner.agent.state.messages];
-    this.options.onClose(action, messages);
+    this.options.onClose(action, messages, {
+      messages,
+      injectedCount: this.forkedMessageCount,
+      model: this.runner.agent.state.model,
+      thinkingLevel: this.runner.agent.state.thinkingLevel,
+      toolMode: this.toolMode,
+    });
   }
 
   invalidate() {
@@ -1333,9 +1425,18 @@ export interface SideChatFrameOptions {
   hints: string[];
 }
 
+function applyPaneBg(theme: Theme, line: string): string {
+  if (typeof theme.bg !== "function") return line;
+  const wrapped = theme.bg("toolPendingBg", line);
+  const idx = wrapped.indexOf(line);
+  if (idx <= 0) return wrapped;
+  const bgAnsi = wrapped.slice(0, idx);
+  return bgAnsi + line.replaceAll("\x1b[0m", `\x1b[0m${bgAnsi}`) + "\x1b[49m";
+}
+
 export function renderSideChatFrame(opts: SideChatFrameOptions): string[] {
-  const { theme, width, borderColor } = opts;
-  const innerWidth = width - 4;
+  const { theme, width } = opts;
+  const innerWidth = Math.max(1, width - FRAME_SIDE_PADDING * 2);
   const lines: string[] = [];
 
   const headerLeftWidth = Math.max(
@@ -1349,29 +1450,28 @@ export function renderSideChatFrame(opts: SideChatFrameOptions): string[] {
       innerWidth - visibleWidth(headerLeft) - visibleWidth(opts.headerRight),
     ),
   );
+  const sep = applyPaneBg(theme, theme.fg("borderMuted", "─".repeat(width)));
 
-  lines.push(theme.fg(borderColor, "┌" + "─".repeat(width - 2) + "┐"));
   lines.push(
     frameLine(
       theme,
-      borderColor,
       `${headerLeft}${headerGap}${opts.headerRight}`,
       innerWidth,
     ),
   );
-  lines.push(theme.fg(borderColor, "├" + "─".repeat(width - 2) + "┤"));
-  for (const line of opts.msgLines)
-    lines.push(frameLine(theme, borderColor, line, innerWidth));
-  lines.push(theme.fg(borderColor, "├" + "─".repeat(width - 2) + "┤"));
-  for (const line of opts.editorLines)
-    lines.push(frameLine(theme, borderColor, line, innerWidth));
-  lines.push(theme.fg(borderColor, "├" + "─".repeat(width - 2) + "┤"));
-  // Hint lines arrive already styled (keys dim, labels muted — pi keyHint
-  // grammar) by the hint builders, so the frame wraps them without an extra
-  // color pass.
-  for (const line of opts.hints)
-    lines.push(frameLine(theme, borderColor, line, innerWidth));
-  lines.push(theme.fg(borderColor, "└" + "─".repeat(width - 2) + "┘"));
+  lines.push(sep);
+  for (const line of opts.msgLines) {
+    lines.push(frameLine(theme, line, innerWidth));
+  }
+  lines.push(sep);
+  for (let i = 0; i < opts.editorLines.length; i++) {
+    const prefix = i === 0 ? theme.fg("accent", "› ") : "  ";
+    lines.push(frameLine(theme, prefix + opts.editorLines[i], innerWidth));
+  }
+  for (const line of opts.hints) {
+    lines.push(frameLine(theme, line, innerWidth));
+  }
+  lines.push(sep);
 
   return lines.map((l) =>
     visibleWidth(l) > width ? truncateToWidth(l, width) : l,
@@ -1380,15 +1480,12 @@ export function renderSideChatFrame(opts: SideChatFrameOptions): string[] {
 
 function frameLine(
   theme: Theme,
-  borderColor: ThemeColor,
   line: string,
-  width: number,
+  innerWidth: number,
 ): string {
-  return (
-    theme.fg(borderColor, "│ ") +
-    truncateToWidth(line, width, "...", true) +
-    theme.fg(borderColor, " │")
-  );
+  const pad = " ".repeat(FRAME_SIDE_PADDING);
+  const body = pad + truncateToWidth(line, innerWidth, "...", true) + pad;
+  return applyPaneBg(theme, body);
 }
 
 function padToLines(lines: string[], maxLines: number): string[] {
@@ -1442,35 +1539,25 @@ function renderHintLine(
  * stable.
  */
 export function buildSideChatHintLines(options: {
-  escLabel: string;
+  stopLabel: string;
   theme: Theme;
 }): string[] {
-  const { escLabel, theme } = options;
-  const primary = renderHintLine(
-    theme,
-    joinHintSegments([
-      literalSegments("Enter", "send"),
-      literalSegments("Esc", escLabel),
-      bindingSegments(KEYBINDINGS.toggleMode, false),
-      bindingSegments(KEYBINDINGS.paste, false),
-      bindingSegments(KEYBINDINGS.copySelection, false),
-    ]),
-  );
-  const secondary = renderHintLine(
-    theme,
-    joinHintSegments([
-      bindingSegments(KEYBINDINGS.background, false),
-      bindingSegments(KEYBINDINGS.keymapScreen, false),
-    ]),
-  );
-  return [primary, secondary];
+  const { stopLabel, theme } = options;
+  return [
+    renderHintLine(
+      theme,
+      joinHintSegments([
+        literalSegments("Enter", "send"),
+        literalSegments("Esc", "bg"),
+        literalSegments("Ctrl+W", stopLabel),
+        bindingSegments(KEYBINDINGS.toggleMode, false),
+        bindingSegments(KEYBINDINGS.toggleSize, false),
+        bindingSegments(KEYBINDINGS.keymapScreen, false),
+      ]),
+    ),
+  ];
 }
 
-/**
- * Hint bar while the Ctrl+L model picker modal is open: row 1 switches to
- * the picker keys, row 2 points at the keymap screen (still two rows, so the
- * message-area height stays stable).
- */
 export function buildSideChatModelPickerHints(theme: Theme): string[] {
   return [
     renderHintLine(
@@ -1479,18 +1566,14 @@ export function buildSideChatModelPickerHints(theme: Theme): string[] {
         literalSegments("↑/↓", "select"),
         literalSegments("Enter", "confirm"),
         literalSegments("Esc", "cancel"),
+        bindingSegments(KEYBINDINGS.keymapScreen, false),
       ]),
     ),
-    renderHintLine(theme, bindingSegments(KEYBINDINGS.keymapScreen, false)),
   ];
 }
 
-/**
- * Hint bar while the keymap screen is open: Esc closes the modal (row 2
- * stays blank — still two rows, so the frame geometry never changes).
- */
 export function buildSideChatKeymapHints(theme: Theme): string[] {
-  return [renderHintLine(theme, literalSegments("Esc", "close")), ""];
+  return [renderHintLine(theme, literalSegments("Esc", "close"))];
 }
 
 /**
@@ -1545,12 +1628,16 @@ export function buildKeymapScreenLines(options: {
     ]),
     section("Navigation:", [
       entry(KEYBINDINGS.background),
-      literalSegments("Esc", "close"),
+      literalSegments("Esc", "background"),
+      entry(KEYBINDINGS.stop),
+      entry(KEYBINDINGS.toggleSize),
     ]),
     section("Conversation:", [
       literalSegments("Enter", "send"),
       entry(KEYBINDINGS.refork),
       entry(KEYBINDINGS.clear),
+      entry(KEYBINDINGS.prevThread),
+      entry(KEYBINDINGS.nextThread),
       entry(KEYBINDINGS.export),
     ]),
     section("Copy & Paste:", [

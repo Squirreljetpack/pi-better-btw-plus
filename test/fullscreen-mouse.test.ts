@@ -68,10 +68,8 @@ function drag(overlay: Overlay, row: number, fromCol: number, toCol: number): vo
 
 /** 1-based screen cell of the editor content band's first cell (line 0, col 0). */
 function editorOrigin(overlay: Overlay): { row: number; col: number } {
-  const g = (overlay as any).geometry as { editorTopRow: number; contentCol: number };
-  // Content band line 0 is one row below the editor's top border; SGR is
-  // 1-based so both row and col get +1 over the 0-based geometry fields.
-  return { row: g.editorTopRow + 2, col: g.contentCol + 1 };
+  const g = (overlay as any).geometry as { editorTopRow: number; editorCol: number };
+  return { row: g.editorTopRow + 1, col: g.editorCol + 1 };
 }
 
 function seedEditor(overlay: Overlay, text: string): void {
@@ -82,14 +80,14 @@ function seedEditor(overlay: Overlay, text: string): void {
 describe("fullscreen mouse entry (handleMouse)", () => {
   test("left press over the chat focuses + captures and seeds an inert selection", () => {
     const overlay = makeOverlay();
-    const result = overlay.handleMouse(ev("press", "left", 5, 19));
+    const result = overlay.handleMouse(ev("press", "left", 3, 4));
     expect(result).toEqual({ handled: true, focus: true, capture: true, render: false });
     expect((overlay as any).messages.hasSelection()).toBe(false);
   });
 
   test("drag-select + hotkey copy matches regular mode; gestures never copy on their own", async () => {
     const overlay = makeOverlay();
-    drag(overlay, 5, 19, 24);
+    drag(overlay, 3, 4, 9);
     await tick();
     expect(copiedTexts().length).toBe(0);
     expect((overlay as any).messages.hasSelection()).toBe(true);
@@ -100,7 +98,7 @@ describe("fullscreen mouse entry (handleMouse)", () => {
 
   test("double-click over the chat selects a whole rendered line without copying", async () => {
     const overlay = makeOverlay();
-    click(overlay, 5, 19, 2);
+    click(overlay, 3, 4, 2);
     await tick();
     expect((overlay as any).messages.hasSelection()).toBe(true);
     expect(copiedTexts().length).toBe(0);
@@ -130,7 +128,7 @@ describe("fullscreen mouse entry (handleMouse)", () => {
 
   test("right-click over a chat selection copies it; right press never focuses", async () => {
     const overlay = makeOverlay();
-    drag(overlay, 5, 19, 24);
+    drag(overlay, 3, 4, 9);
     await tick();
     const pressResult = overlay.handleMouse(ev("press", "right", 5, 20));
     expect(pressResult).toEqual({ handled: true, render: false });
@@ -165,9 +163,9 @@ describe("fullscreen mouse entry (handleMouse)", () => {
 
   test("an in-flight drag past the fork edge keeps selecting (clamped)", async () => {
     const overlay = makeOverlay();
-    drag(overlay, 5, 19, 24);
-    overlay.handleMouse(ev("press", "left", 5, 19));
-    overlay.handleMouse(ev("drag", "left", 5, 40));
+    drag(overlay, 3, 4, 9);
+    overlay.handleMouse(ev("press", "left", 3, 4));
+    overlay.handleMouse(ev("drag", "left", 3, 40));
     overlay.handleMouse(ev("release", "left", 90, 40));
     await tick();
     expect((overlay as any).messages.hasSelection()).toBe(true);
@@ -225,7 +223,7 @@ describe("features.fullscreenCopyOnSelect mirror (spec #37, story #18)", () => {
 
   test("opt-in: a release that forms a selection copies it without consuming it", async () => {
     const overlay = makeOverlay(undefined, { features: mirrorFeatures });
-    drag(overlay, 5, 19, 24);
+    drag(overlay, 3, 4, 9);
     await tick();
     expect(copiedTexts()).toEqual(["hello"]);
     expect((overlay as any).messages.hasSelection()).toBe(true);
@@ -233,7 +231,7 @@ describe("features.fullscreenCopyOnSelect mirror (spec #37, story #18)", () => {
 
   test("opt-in: a plain click copies nothing", async () => {
     const overlay = makeOverlay(undefined, { features: mirrorFeatures });
-    click(overlay, 5, 19);
+    click(overlay, 3, 4);
     await tick();
     expect(copiedTexts().length).toBe(0);
     expect((overlay as any).messages.hasSelection()).toBe(false);
@@ -241,7 +239,7 @@ describe("features.fullscreenCopyOnSelect mirror (spec #37, story #18)", () => {
 
   test("default (off): selection releases never touch the clipboard", async () => {
     const overlay = makeOverlay();
-    drag(overlay, 5, 19, 24);
+    drag(overlay, 3, 4, 9);
     await tick();
     expect(copiedTexts().length).toBe(0);
     expect((overlay as any).messages.hasSelection()).toBe(true);

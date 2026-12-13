@@ -28,6 +28,11 @@ export function copiedTexts(): string[] {
 // overlay must be imported after this file.
 const real = await import("@earendil-works/pi-coding-agent");
 const identity = (text: string) => text;
+mock.module("../../srcs/clipboard-copy.ts", () => ({
+  emitOsc52: () => true,
+  copyToClipboardOsc52First: (text: string) => impl(text),
+}));
+
 mock.module("@earendil-works/pi-coding-agent", () => ({
   ...real,
   copyToClipboard: (text: string) => impl(text),
