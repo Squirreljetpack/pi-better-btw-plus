@@ -1,5 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
 import type { ScopedModel } from "@earendil-works/pi-coding-agent";
 
@@ -51,6 +52,22 @@ export function clampThinkingLevelForModel(
   level: ThinkingLevel,
 ): ThinkingLevel {
   return clampThinkingLevel(model, level);
+}
+
+/**
+ * Advance to the next thinking level supported by the model, mirroring the
+ * main session's `cycleThinkingLevel`: wraps around the supported list and
+ * returns undefined when the model has no reasoning capability.
+ */
+export function cycleThinkingLevelForModel(
+  model: Model<any> | undefined,
+  current: ThinkingLevel,
+): ThinkingLevel | undefined {
+  if (!model?.reasoning) return undefined;
+  const levels = getSupportedThinkingLevels(model);
+  if (levels.length === 0) return undefined;
+  const index = levels.indexOf(current);
+  return levels[(index + 1) % levels.length];
 }
 
 export function modelKey(model: { provider: string; id: string }): string {

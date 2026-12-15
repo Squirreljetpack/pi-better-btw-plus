@@ -16,7 +16,7 @@ A side-chat overlay for [pi](https://github.com/earendil-works/pi-coding-agent),
 ### The side chat
 
 - **Non-blocking fork** — the side chat is a fresh agent cloned from your current session, rendered in a top overlay. The main editor stays visible underneath and keeps running.
-- **Read-only by default** — out-of-lane tool calls are hard-blocked (a second violation escalates and aborts the turn); `peek_main` reads the main session's recent activity on demand; `Alt+T` switches to edit mode.
+- **Read-only by default** — out-of-lane tool calls are hard-blocked (a second violation escalates and aborts the turn); `peek_main` reads the main session's recent activity on demand; `Alt+M` switches to edit mode.
 - **Prefix-cache friendly** — the side request shares the main session's context, so it hits the gateway's prefix cache and stays fast and cheap.
 - **Conversation tools** — re-fork from the latest context (`Alt+R`), start an empty conversation (`Alt+N`), background without losing state (`Alt+W`), export the transcript (`Alt+E`), override any injected prompt with a prompt pack.
 - **Write-overlap guard** — files the main session has written while the side chat is open are protected: writing to one of those paths asks for confirmation first.
@@ -25,7 +25,7 @@ A side-chat overlay for [pi](https://github.com/earendil-works/pi-coding-agent),
 
 No custom interaction language — shortcuts and behavior follow pi's own conventions, so the side chat feels like the main session:
 
-- **Shortcuts mirror the main session** — copy/clear, paste, last-message copy, model picker and keymap screen follow pi's official bindings (`tui.input.copy`, `app.clear`, `app.clipboard.pasteImage`, `app.message.copy`, `app.model.select`, `app.tools.expand`). When a key collides, pi wins: `Alt+T` toggles mode so `Ctrl+T` stays pi's thinking toggle.
+- **Shortcuts mirror the main session** — copy/clear, paste, last-message copy, model picker and keymap screen follow pi's official bindings (`tui.input.copy`, `app.clear`, `app.clipboard.pasteImage`, `app.message.copy`, `app.model.select`, `app.tools.expand`). When a key collides, pi wins: `Alt+T` cycles the thinking level and `Alt+M` toggles mode so `Ctrl+T` stays pi's thinking-block toggle.
 - **Behavior matches the main session** — retry, overflow handling, clipboard and model selection work exactly like pi itself, and the overlay follows pi's own window geometry.
 
 ### Terminal muscle memory, re-implemented
@@ -69,7 +69,8 @@ In pi's TUI, open the side chat with `/btw` (or the original `/side`) or `Alt+W`
 | `Alt+W` | Open (closed) / background (visible) / restore (hidden) |
 | `Ctrl+O` | Open the keymap screen (full keymap modal) |
 | `Enter` / `Esc` | Send / interrupt streaming or cancel a retry backoff; close when idle |
-| `Alt+T` | Toggle read-only / edit mode |
+| `Alt+T` | Cycle thinking level (clamped to the current model) |
+| `Alt+M` | Toggle read-only / edit mode |
 | `Alt+R` | Re-fork from the latest main context |
 | `Alt+N` | Start an empty conversation |
 | `Alt+E` | Export the transcript to `$CWD/.agents/eval/pi-better-btw-<timestamp>.md` |

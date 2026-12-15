@@ -59,7 +59,8 @@ describe("compact hint bar (pi-aligned grammar)", () => {
     expect(frame).toContain("Enter send");
     expect(frame).toContain("Esc bg");
     expect(frame).toContain("Ctrl+W close");
-    expect(frame).toContain("Alt+T mode");
+    expect(frame).toContain("Alt+T think");
+    expect(frame).toContain("Alt+M mode");
     expect(frame).toContain("Alt+Z size");
     expect(frame).toContain("Alt+H help");
   });
@@ -100,7 +101,8 @@ describe("keymap screen (Alt+H modal)", () => {
     expect(frame).toContain("Alt+Shift+C draft");
     expect(frame).toContain("Ctrl+V/Alt+V paste");
     expect(frame).toContain("Ctrl+L model picker");
-    expect(frame).toContain("Alt+T toggle edit/read-only");
+    expect(frame).toContain("Alt+T cycle thinking level");
+    expect(frame).toContain("Alt+M toggle edit/read-only");
     expect(frame).toContain("PageUp/PageDown");
     expect(frame).toContain("Shift+↑/↓");
     expect(frame).toContain("right-click: copy (chat) / paste (editor)");
@@ -143,7 +145,7 @@ describe("keymap screen (Alt+H modal)", () => {
     overlay.handleInput(ALT_H);
     const frame = frameText(overlay);
     expect(frame).not.toContain("Ctrl+L");
-    expect(frame).toContain("Alt+T toggle edit/read-only");
+    expect(frame).toContain("Alt+M toggle edit/read-only");
     expect(frame).toContain("Alt+R refork");
   });
 

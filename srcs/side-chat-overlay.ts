@@ -69,6 +69,7 @@ import {
 import {
   buildModelChoices,
   clampThinkingLevelForModel,
+  cycleThinkingLevelForModel,
   modelKey,
   type ModelChoice,
 } from "./model-switch.ts";
@@ -672,7 +673,7 @@ export class SideChatOverlay implements Component, Focusable {
         enabled: options.features.retry && options.retryPolicy.enabled,
       },
       promptPack,
-      // Live closures: Alt+T toggles toolMode (the runner re-reads it per
+      // Live closures: Alt+M toggles toolMode (the runner re-reads it per
       // event); the read-only tool set is fixed at open time.
       isReadOnlyLane: () => this.toolMode === "read-only",
       isReadOnlyTool: (name) => this.readOnlyToolNames.has(name),
@@ -1180,6 +1181,14 @@ export class SideChatOverlay implements Component, Focusable {
       void this.pasteFromClipboard();
       return;
     }
+    if (matchesAnyKey(data, KEYBINDINGS.cycleThinking.keys)) {
+      const state = this.runner.agent.state;
+      const next = cycleThinkingLevelForModel(state.model, state.thinkingLevel);
+      if (!next) return;
+      state.thinkingLevel = next;
+      this.options.tui.requestRender();
+      return;
+    }
     if (matchesAnyKey(data, KEYBINDINGS.toggleMode.keys)) {
       this.toolMode = this.toolMode === "full" ? "read-only" : "full";
       // Read-only lane keeps the strip philosophy; edit mode stays untouched
@@ -1531,8 +1540,8 @@ function renderHintLine(
 
 /**
  * Build the fixed two-row compact key-hint bar (issue #35). Row 1: the
- * essentials (send, close, mode toggle, paste, copy); row 2: background and
- * the keymap opener. Full-word modifiers (`Alt+T mode`, not `A+t`) mirror
+ * essentials (send, close, thinking/mode toggles); row 2: background and
+ * the keymap opener. Full-word modifiers (`Alt+T think`, not `A+t`) mirror
  * pi's own keyHint grammar; the Esc label swaps stop/close with the run
  * state. Always two rows — the rows are truncated on narrow terminals
  * rather than collapsing to one line, keeping the message-area height
@@ -1550,6 +1559,7 @@ export function buildSideChatHintLines(options: {
         literalSegments("Enter", "send"),
         literalSegments("Esc", "bg"),
         literalSegments("Ctrl+W", stopLabel),
+        bindingSegments(KEYBINDINGS.cycleThinking, false),
         bindingSegments(KEYBINDINGS.toggleMode, false),
         bindingSegments(KEYBINDINGS.toggleSize, false),
         bindingSegments(KEYBINDINGS.keymapScreen, false),
@@ -1647,6 +1657,7 @@ export function buildKeymapScreenLines(options: {
       entry(KEYBINDINGS.paste),
     ]),
     section("Mode & Model:", [
+      entry(KEYBINDINGS.cycleThinking),
       entry(KEYBINDINGS.toggleMode),
       ...(features.modelSwitch ? [entry(KEYBINDINGS.modelPicker)] : []),
     ]),

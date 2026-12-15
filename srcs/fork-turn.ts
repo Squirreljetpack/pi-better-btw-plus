@@ -70,7 +70,7 @@ export interface ForkTurnRunnerOptions {
    */
   retryPolicy: RetryPolicy;
   promptPack: PromptPack;
-  /** Live lane predicate (tool-mode closure; live after Alt+T). */
+  /** Live lane predicate (tool-mode closure; live after Alt+M). */
   isReadOnlyLane: () => boolean;
   isReadOnlyTool: (name: string) => boolean;
   onPhase: (phase: TurnPhase) => void;
@@ -79,7 +79,7 @@ export interface ForkTurnRunnerOptions {
 }
 
 export class ForkTurnRunner {
-  /** The owned fork agent; the overlay reaches it for model picker / export / Alt+T. */
+  /** The owned fork agent; the overlay reaches it for model picker / export / Alt+T / Alt+M. */
   readonly agent: Agent;
 
   /** Fork boundary index: transcript length at construction (forked context +

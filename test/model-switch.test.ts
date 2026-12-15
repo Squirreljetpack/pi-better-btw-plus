@@ -11,6 +11,7 @@ import type { SideChatOverlay as SideChatOverlayType } from "../srcs/side-chat-o
 import {
   buildModelChoices,
   clampThinkingLevelForModel,
+  cycleThinkingLevelForModel,
   modelKey,
 } from "../srcs/model-switch.ts";
 
@@ -134,6 +135,29 @@ function agentState(overlay: SideChatOverlayType): any {
 }
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+// --- Pure: cycleThinkingLevelForModel ----------------------------------------
+
+describe("cycleThinkingLevelForModel", () => {
+  const reasoning = makeModel("reasoning");
+  const nonReasoning = makeModel("plain", false);
+
+  test("advances through supported levels and wraps", () => {
+    expect(cycleThinkingLevelForModel(reasoning, "off")).toBe("minimal");
+    expect(cycleThinkingLevelForModel(reasoning, "high")).toBe("off");
+  });
+
+  test("skips levels disabled by the model's thinkingLevelMap", () => {
+    const mapped = makeModel("mapped", true, { minimal: null, max: "max" });
+    expect(cycleThinkingLevelForModel(mapped, "off")).toBe("low");
+    expect(cycleThinkingLevelForModel(mapped, "high")).toBe("max");
+  });
+
+  test("returns undefined for non-reasoning or missing models", () => {
+    expect(cycleThinkingLevelForModel(nonReasoning, "off")).toBeUndefined();
+    expect(cycleThinkingLevelForModel(undefined, "medium")).toBeUndefined();
+  });
+});
 
 // --- Pure: buildModelChoices --------------------------------------------------
 
@@ -311,6 +335,15 @@ describe("side-chat-overlay model picker", () => {
     // model-b has no reasoning → the scoped "low" still clamps to off.
     expect(agentState(overlay).model.id).toBe("model-b");
     expect(agentState(overlay).thinkingLevel).toBe("off");
+  });
+
+  test("Alt+T cycles the fork's thinking level without touching tool mode", () => {
+    const overlay = makeOverlay();
+    overlay.handleInput("\x1bt"); // legacy Alt+T: ESC + t
+    expect(agentState(overlay).thinkingLevel).toBe("high");
+    overlay.handleInput("\x1bt");
+    expect(agentState(overlay).thinkingLevel).toBe("off");
+    expect((overlay as any).toolMode).toBe("read-only");
   });
 
   test("Esc cancels without touching the agent state", () => {

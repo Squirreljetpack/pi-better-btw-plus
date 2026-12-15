@@ -54,8 +54,10 @@ export const KEYBINDINGS = {
   export: { keys: ["alt+e"], label: "export" },
   /** Fork model picker (pi `app.model.select` parity). */
   modelPicker: { keys: ["ctrl+l"], label: "model", description: "model picker" },
-  /** Read-only / edit mode toggle (Ctrl+T freed for pi's thinking toggle). */
-  toggleMode: { keys: ["alt+t"], label: "mode", description: "toggle edit/read-only" },
+  /** Cycle the fork's thinking level over the model's supported levels. */
+  cycleThinking: { keys: ["alt+t"], label: "think", description: "cycle thinking level" },
+  /** Read-only / edit mode toggle. */
+  toggleMode: { keys: ["alt+m"], label: "mode", description: "toggle edit/read-only" },
   /**
    * Copy the active mouse selection (pi `tui.input.copy` parity). Without
    * one, bare Ctrl+C clears the input box (pi `app.clear` parity, spec #22);

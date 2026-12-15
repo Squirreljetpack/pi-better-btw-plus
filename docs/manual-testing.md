@@ -6,7 +6,7 @@ issue #1（spec）的验收清单。对应 issue #1 的「Testing Decisions → 
 
 - Windows Terminal + 本机 pi 0.85.1（spec 基线）
 - 扩展加载 `./srcs/index.ts`，改完代码 `/reload` 后重开侧聊（config 每次打开时重读，无需 reload）
-- 默认只读模式；`Alt+T` 切编辑模式
+- 默认只读模式；`Alt+M` 切编辑模式；`Alt+T` 循环切思考等级
 
 ## 打开侧聊
 

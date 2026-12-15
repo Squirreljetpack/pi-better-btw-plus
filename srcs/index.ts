@@ -22,6 +22,7 @@ import {
 import { isFramingMessage } from "./side-chat-messages.ts";
 import { getOverlayOptions, type OverlaySizeMode } from "./overlay-layout.ts";
 import { SIDE_CHAT_SHORTCUT } from "./shortcuts.ts";
+import { clampThinkingLevelForModel } from "./model-switch.ts";
 import {
   disableMouseReporting,
   enableMouseReporting,
@@ -312,7 +313,11 @@ export default function sideChatExtension(pi: ExtensionAPI) {
         : (activeSnapshot?.messages ?? sessionContext.messages),
       model: activeSnapshot?.model ?? ctx.model,
       systemPrompt: ctx.getSystemPrompt(),
-      thinkingLevel: activeSnapshot?.thinkingLevel ?? pi.getThinkingLevel(),
+      thinkingLevel:
+        activeSnapshot?.thinkingLevel ??
+        (ctx.model
+          ? clampThinkingLevelForModel(ctx.model, "low")
+          : "low"),
       cwd: ctx.cwd,
       extensionTools: getExtensionAgentTools(),
       sessionId: ctx.sessionManager.getSessionId(),
